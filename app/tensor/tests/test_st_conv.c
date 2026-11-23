@@ -9,6 +9,8 @@
 #include "st_conv.h"
 #include "st_batchnorm.h"
 #include "st_backend.h"
+#include "st_workspace.h"
+#include <string.h>
 
 #define UNITY_INCLUDE_FLOAT
 #define UNITY_FLOAT_PRECISION 6
@@ -384,6 +386,45 @@ void test_st_conv2d_nchw_gemm_should_match_reference_result(void) {
   st_destroy(input);
   st_destroy(weight);
   st_destroy(output);
+}
+
+void test_st_conv2d_gemm_workspace_growth_should_match_reference(void) {
+  FloatTensor *input = create_tensor_4d(2, 1, 31, 31);
+  FloatTensor *weight = create_tensor_4d(128, 1, 3, 3);
+  FloatTensor *bias = create_tensor_1d(128);
+  FloatTensor *ref = create_tensor_4d(2, 128, 31, 31);
+  FloatTensor *out = create_tensor_4d(2, 128, 31, 31);
+  TEST_ASSERT_NOT_NULL(input);
+  TEST_ASSERT_NOT_NULL(weight);
+  TEST_ASSERT_NOT_NULL(bias);
+  TEST_ASSERT_NOT_NULL(ref);
+  TEST_ASSERT_NOT_NULL(out);
+
+  for (size_t i = 0; i < 2 * 31 * 31; ++i)
+    input->values[i] = (float)((int)(i % 17) - 8) * 0.1f;
+  for (size_t i = 0; i < 128 * 9; ++i)
+    weight->values[i] = (float)((int)(i % 11) - 5) * 0.1f;
+  for (size_t i = 0; i < 128; ++i)
+    bias->values[i] = (float)((int)(i % 7) - 3) * 0.1f;
+
+  StConv2dParams p = st_conv2d_default_params();
+  p.pad_h = p.pad_w = 1;
+  p.backend = ST_CONV_BACKEND_REFERENCE;
+  TEST_ASSERT_TRUE(st_conv2d_nchw(input, weight, bias, &p, ref));
+
+  /* col fits in the initial 1 MiB workspace; col + y requires growth. */
+  st_workspace_destroy(st_workspace_get());
+  p.backend = ST_CONV_BACKEND_GEMM;
+  TEST_ASSERT_TRUE(st_conv2d_nchw(input, weight, bias, &p, out));
+  TEST_ASSERT_EQUAL(0, strcmp("gemm", st_conv2d_last_backend()));
+  for (size_t i = 0; i < 2 * 128 * 31 * 31; ++i)
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, ref->values[i], out->values[i]);
+
+  st_destroy(input);
+  st_destroy(weight);
+  st_destroy(bias);
+  st_destroy(ref);
+  st_destroy(out);
 }
 
 void test_st_conv2d_nchw_mps_backend_should_fallback_if_unavailable(void) {

@@ -1125,19 +1125,17 @@ DoubleSparseMatrix *dms_create_identity(size_t n) {
 DoubleSparseMatrix *dms_create_random_seeded(size_t rows, size_t cols,
                                              double density, uint64_t seed) {
   DoubleSparseMatrix *mat = NULL;
-  uint64_t base_seed = 0;
-  double nnz_d = 0.0;
-  size_t nnz = 0;
+  size_t total, nnz, table_size = 1;
+  size_t *selected;
 
-  nnz_d = (double)rows * (double)cols * density;
-  nnz = (size_t)nnz_d;
+  if (rows == 0 || cols == 0 || rows > SIZE_MAX / cols ||
+      !(density >= 0.0 && density <= 1.0)) {
+    return NULL;
+  }
+  total = rows * cols;
+  nnz = density == 1.0 ? total : (size_t)((double)total * density);
   if (nnz == 0) {
-    mat = dms_create(rows, cols, 1);
-    if (!mat) {
-      return NULL;
-    }
-    mat->nnz = 0;
-    return mat;
+    return dms_create(rows, cols, 1);
   }
 
   mat = dms_create(rows, cols, nnz);
@@ -1145,21 +1143,46 @@ DoubleSparseMatrix *dms_create_random_seeded(size_t rows, size_t cols,
     return NULL;
   }
 
-  base_seed = dms_resolve_seed(seed);
-
-#pragma omp parallel for
-  for (size_t k = 0; k < nnz; ++k) {
-    uint64_t row_mix =
-        m_rng_mix64(base_seed ^ ((uint64_t)k * 0x9E3779B97F4A7C15ull));
-    uint64_t col_mix =
-        m_rng_mix64(base_seed ^ ((uint64_t)k * 0xD2B74407B1CE6E93ull));
-    uint64_t val_mix =
-        m_rng_mix64(base_seed ^ ((uint64_t)k * 0x94D049BB133111EBull));
-
-    mat->row_indices[k] = (size_t)(row_mix % rows);
-    mat->col_indices[k] = (size_t)(col_mix % cols);
-    mat->values[k] = (double)(val_mix >> 11) / 9007199254740992.0;
+  // Floyd sampling selects exactly nnz distinct positions without retries as
+  // density approaches one. The table stores indices plus one; zero is empty.
+  if (nnz > SIZE_MAX / 2) {
+    dms_destroy(mat);
+    return NULL;
   }
+  while (table_size < nnz * 2) {
+    if (table_size > SIZE_MAX / 2) {
+      dms_destroy(mat);
+      return NULL;
+    }
+    table_size *= 2;
+  }
+  selected = calloc(table_size, sizeof(*selected));
+  if (!selected) {
+    dms_destroy(mat);
+    return NULL;
+  }
+  for (size_t k = 0; k < nnz; ++k) {
+    size_t j = total - nnz + k;
+    uint64_t bits = m_rng_mix64(seed ^ ((uint64_t)k * 0x9E3779B97F4A7C15ull));
+    size_t index = (size_t)(bits % (j + 1));
+    size_t slot = (size_t)m_rng_mix64((uint64_t)index) & (table_size - 1);
+    while (selected[slot] && selected[slot] != index + 1) {
+      slot = (slot + 1) & (table_size - 1);
+    }
+    if (selected[slot]) {
+      index = j;
+      slot = (size_t)m_rng_mix64((uint64_t)index) & (table_size - 1);
+      while (selected[slot]) {
+        slot = (slot + 1) & (table_size - 1);
+      }
+    }
+    selected[slot] = index + 1;
+    mat->row_indices[k] = index / cols;
+    mat->col_indices[k] = index % cols;
+    bits = m_rng_mix64(seed ^ ((uint64_t)k * 0x94D049BB133111EBull));
+    mat->values[k] = (double)((bits >> 11) + 1) / 9007199254740992.0;
+  }
+  free(selected);
 
   mat->nnz = nnz;
 
@@ -1172,7 +1195,7 @@ DoubleSparseMatrix *dms_create_random_seeded(size_t rows, size_t cols,
 
 DoubleSparseMatrix *dms_create_random(size_t rows, size_t cols,
                                       double density) {
-  return dms_create_random_seeded(rows, cols, density, 0);
+  return dms_create_random_seeded(rows, cols, density, dms_resolve_seed(0));
 }
 
 DoubleSparseMatrix *dms_create_from_array(size_t rows, size_t cols,

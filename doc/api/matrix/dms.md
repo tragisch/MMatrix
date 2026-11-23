@@ -99,7 +99,7 @@ Parameters:
 
 - `rows` (`size_t`): Number of rows.
 - `cols` (`size_t`): Number of columns.
-- `density` (`double`): Target sparsity as fraction in [0,1].
+- `density` (`double`): Density in [0,1]; floor(rows * cols * density) distinct non-zero positions.
 
 Returns: Random sparse matrix, or NULL on allocation failure.
 
@@ -113,8 +113,8 @@ Parameters:
 
 - `rows` (`size_t`): Number of rows.
 - `cols` (`size_t`): Number of columns.
-- `density` (`double`): Target sparsity as fraction in [0,1].
-- `seed` (`uint64_t`): Random seed for reproducibility.
+- `density` (`double`): Density in [0,1]; floor(rows * cols * density) distinct non-zero positions.
+- `seed` (`uint64_t`): Random seed for reproducibility, including 0.
 
 Returns: Deterministic random sparse matrix, or NULL on allocation failure.
 

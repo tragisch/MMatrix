@@ -13,7 +13,7 @@
 #include <string.h>
 
 /* 64-byte alignment for SIMD (NEON, AVX-512). */
-#define ST_WS_ALIGN 64
+#define ST_WS_ALIGN ST_WORKSPACE_ALIGNMENT
 
 /* Initial capacity: 1 MiB — covers most single-layer Conv temps. */
 #define ST_WS_INITIAL_BYTES (1u << 20)

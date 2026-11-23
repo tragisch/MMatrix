@@ -547,11 +547,24 @@ static bool st_conv2d_gemm_nchw(const FloatTensor *input,
     return false;
   }
 
-  float *col_buf = st_workspace_alloc(ws, col_elements);
-  float *y_buf = st_workspace_alloc(ws, y_elements);
-  if (!col_buf || !y_buf) {
+  size_t col_bytes = 0;
+  size_t aligned_col_bytes = 0;
+  size_t total_elements = 0;
+  if (!st_safe_mul(col_elements, sizeof(float), &col_bytes) ||
+      !st_safe_add(col_bytes, ST_WORKSPACE_ALIGNMENT - 1, &aligned_col_bytes)) {
     return false;
   }
+  aligned_col_bytes -= aligned_col_bytes % ST_WORKSPACE_ALIGNMENT;
+  if (aligned_col_bytes % sizeof(float) != 0 ||
+      !st_safe_add(aligned_col_bytes / sizeof(float), y_elements,
+                   &total_elements)) {
+    return false;
+  }
+  float *col_buf = st_workspace_alloc(ws, total_elements);
+  if (!col_buf) {
+    return false;
+  }
+  float *y_buf = col_buf + aligned_col_bytes / sizeof(float);
 
   FloatMatrix w_mat = {.rows = patch_size, .cols = c_out,
                        .capacity = patch_size * c_out, .values = wp->data};

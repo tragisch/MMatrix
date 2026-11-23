@@ -14,6 +14,8 @@
 
 #include <stddef.h>
 
+#define ST_WORKSPACE_ALIGNMENT 64
+
 #ifdef __cplusplus
 extern "C" {
 #endif

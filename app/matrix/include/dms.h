@@ -98,7 +98,7 @@ DoubleSparseMatrix *dms_create_identity(size_t n);
  * @brief Create sparse random matrix using shared global RNG state.
  * @param rows Number of rows.
  * @param cols Number of columns.
- * @param density Target sparsity as fraction in [0,1].
+ * @param density Density in [0,1]; floor(rows * cols * density) distinct non-zero positions.
  * @note Concurrent callers must synchronize externally.
  * @return Random sparse matrix, or NULL on allocation failure.
  */
@@ -108,8 +108,8 @@ DoubleSparseMatrix *dms_create_random(size_t rows, size_t cols, double density);
  * @brief Create deterministic sparse random matrix from explicit seed.
  * @param rows Number of rows.
  * @param cols Number of columns.
- * @param density Target sparsity as fraction in [0,1].
- * @param seed Random seed for reproducibility.
+ * @param density Density in [0,1]; floor(rows * cols * density) distinct non-zero positions.
+ * @param seed Random seed for reproducibility, including 0.
  * @return Deterministic random sparse matrix, or NULL on allocation failure.
  */
 DoubleSparseMatrix *dms_create_random_seeded(size_t rows, size_t cols,
