@@ -388,6 +388,39 @@ void test_st_conv2d_nchw_gemm_should_match_reference_result(void) {
   st_destroy(output);
 }
 
+void test_st_conv2d_gemm_3x3_interior_and_border_should_match_reference(void) {
+  FloatTensor *input = create_tensor_4d(2, 3, 5, 7);
+  FloatTensor *weight = create_tensor_4d(4, 3, 3, 3);
+  FloatTensor *ref = create_tensor_4d(2, 4, 5, 7);
+  FloatTensor *out = create_tensor_4d(2, 4, 5, 7);
+  TEST_ASSERT_NOT_NULL(input);
+  TEST_ASSERT_NOT_NULL(weight);
+  TEST_ASSERT_NOT_NULL(ref);
+  TEST_ASSERT_NOT_NULL(out);
+
+  for (size_t i = 0; i < input->numel; ++i)
+    input->values[i] = (float)((int)(i % 23) - 11) * 0.125f;
+  for (size_t i = 0; i < weight->numel; ++i)
+    weight->values[i] = (float)((int)(i % 17) - 8) * 0.125f;
+
+  StConv2dParams p = st_conv2d_default_params();
+  p.pad_h = p.pad_w = 1;
+  p.backend = ST_CONV_BACKEND_REFERENCE;
+  TEST_ASSERT_TRUE(st_conv2d_nchw(input, weight, NULL, &p, ref));
+
+  p.backend = ST_CONV_BACKEND_GEMM;
+  TEST_ASSERT_TRUE(st_conv2d_nchw(input, weight, NULL, &p, out));
+  TEST_ASSERT_EQUAL(0, strcmp("gemm", st_conv2d_last_backend()));
+  /* The full output comparison includes interior patches, edges, and corners. */
+  for (size_t i = 0; i < out->numel; ++i)
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, ref->values[i], out->values[i]);
+
+  st_destroy(input);
+  st_destroy(weight);
+  st_destroy(ref);
+  st_destroy(out);
+}
+
 void test_st_conv2d_gemm_workspace_growth_should_match_reference(void) {
   FloatTensor *input = create_tensor_4d(2, 1, 31, 31);
   FloatTensor *weight = create_tensor_4d(128, 1, 3, 3);
@@ -419,6 +452,47 @@ void test_st_conv2d_gemm_workspace_growth_should_match_reference(void) {
   TEST_ASSERT_EQUAL(0, strcmp("gemm", st_conv2d_last_backend()));
   for (size_t i = 0; i < 2 * 128 * 31 * 31; ++i)
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, ref->values[i], out->values[i]);
+
+  st_destroy(input);
+  st_destroy(weight);
+  st_destroy(bias);
+  st_destroy(ref);
+  st_destroy(out);
+}
+
+void test_st_conv2d_gemm_tiled_writeback_should_match_reference(void) {
+  /* Two images with 8281 output positions each, leaving a partial tile. */
+  FloatTensor *input = create_tensor_4d(2, 2, 91, 91);
+  FloatTensor *weight = create_tensor_4d(128, 2, 3, 3);
+  FloatTensor *bias = create_tensor_1d(128);
+  FloatTensor *ref = create_tensor_4d(2, 128, 91, 91);
+  FloatTensor *out = create_tensor_4d(2, 128, 91, 91);
+  TEST_ASSERT_NOT_NULL(input);
+  TEST_ASSERT_NOT_NULL(weight);
+  TEST_ASSERT_NOT_NULL(bias);
+  TEST_ASSERT_NOT_NULL(ref);
+  TEST_ASSERT_NOT_NULL(out);
+
+  for (size_t i = 0; i < input->numel; ++i)
+    input->values[i] = (float)((int)(i % 17) - 8) * 0.1f;
+  for (size_t i = 0; i < weight->numel; ++i)
+    weight->values[i] = (float)((int)(i % 11) - 5) * 0.1f;
+  for (size_t i = 0; i < bias->numel; ++i)
+    bias->values[i] = (float)((int)(i % 7) - 3) * 0.1f;
+
+  StConv2dParams p = st_conv2d_default_params();
+  p.pad_h = p.pad_w = 1;
+  const FloatTensor *biases[] = {NULL, bias};
+  for (size_t b = 0; b < sizeof(biases) / sizeof(biases[0]); ++b) {
+    p.backend = ST_CONV_BACKEND_REFERENCE;
+    TEST_ASSERT_TRUE(st_conv2d_nchw(input, weight, biases[b], &p, ref));
+
+    for (size_t i = 0; i < out->numel; ++i) out->values[i] = 100.0f;
+    p.backend = ST_CONV_BACKEND_GEMM;
+    TEST_ASSERT_TRUE(st_conv2d_nchw(input, weight, biases[b], &p, out));
+    for (size_t i = 0; i < out->numel; ++i)
+      TEST_ASSERT_FLOAT_WITHIN(1e-4f, ref->values[i], out->values[i]);
+  }
 
   st_destroy(input);
   st_destroy(weight);

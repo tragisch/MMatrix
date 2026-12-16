@@ -569,6 +569,12 @@ static bool st_conv2d_gemm_nchw(const FloatTensor *input,
   FloatMatrix w_mat = {.rows = patch_size, .cols = c_out,
                        .capacity = patch_size * c_out, .values = wp->data};
 
+  const bool use_3x3_interior = k_h == 3 && k_w == 3 &&
+                                stride_h == 1 && stride_w == 1 &&
+                                dil_h == 1 && dil_w == 1 &&
+                                pad_h == 1 && pad_w == 1;
+  const size_t plane_size = h * w;
+
   /* im2col over the whole batch in a single parallel region (the old
    * per-image loop left small spatial sizes — e.g. 14x14 after pooling —
    * serial because of the out_spatial >= 256 guard). */
@@ -578,6 +584,21 @@ static bool st_conv2d_gemm_nchw(const FloatTensor *input,
     const size_t rem = out_row % out_spatial;
     const size_t oh = rem / out_w;
     const size_t ow = rem % out_w;
+
+    if (use_3x3_interior && oh > 0 && oh + 1 < h && ow > 0 && ow + 1 < w) {
+      /* Every row in this patch is in bounds and contiguous. */
+      const float *first =
+          &input->values[ni * c_in * plane_size + (oh - 1) * w + ow - 1];
+      float *patch = &col_buf[out_row * patch_size];
+      for (size_t ci = 0; ci < c_in; ++ci) {
+        const float *src = first + ci * plane_size;
+        float *dst = patch + ci * 9;
+        memcpy(dst, src, 3 * sizeof(float));
+        memcpy(dst + 3, src + w, 3 * sizeof(float));
+        memcpy(dst + 6, src + 2 * w, 3 * sizeof(float));
+      }
+      continue;
+    }
 
     for (size_t ci = 0; ci < c_in; ++ci) {
       for (size_t kh = 0; kh < k_h; ++kh) {
@@ -616,18 +637,38 @@ static bool st_conv2d_gemm_nchw(const FloatTensor *input,
     return false;
   }
 
-  /* Scatter y -> NCHW output (+bias).  Parallelise over (batch, channel)
-   * rows so each thread writes a contiguous out_spatial run; the read from
-   * y is strided but the write side stays streaming. */
+  if (out_spatial >= 8192 && c_out >= 128) {
+    /* Reuse GEMM output cache lines across channels within each spatial tile. */
+    const size_t tile_rows = 256;
+    const size_t tiles_per_image = (out_spatial - 1) / tile_rows + 1;
+    const size_t tiles = n * tiles_per_image;
+#pragma omp parallel for
+    for (size_t tile = 0; tile < tiles; ++tile) {
+      const size_t ni = tile / tiles_per_image;
+      const size_t from = (tile % tiles_per_image) * tile_rows;
+      const size_t remaining = out_spatial - from;
+      const size_t rows = remaining < tile_rows ? remaining : tile_rows;
+      float *dst = &output->values[ni * c_out * out_spatial + from];
+      const float *src = &y_buf[(ni * out_spatial + from) * c_out];
+      for (size_t co = 0; co < c_out; ++co) {
+        const float bias_v = bias ? bias->values[co] : 0.0f;
+        for (size_t r = 0; r < rows; ++r) {
+          dst[co * out_spatial + r] = src[r * c_out + co] + bias_v;
+        }
+      }
+    }
+  } else {
+    /* Scatter y -> NCHW output (+bias), writing one contiguous plane at a time. */
 #pragma omp parallel for if (out_planes >= 64)
-  for (size_t plane = 0; plane < out_planes; ++plane) {
-    const size_t co = plane % c_out;
-    const float bias_v = bias ? bias->values[co] : 0.0f;
-    const size_t ni = plane / c_out;
-    float *out_row = &output->values[plane * out_spatial];
-    const float *y_base = &y_buf[ni * out_spatial * c_out];
-    for (size_t r = 0; r < out_spatial; ++r) {
-      out_row[r] = y_base[r * c_out + co] + bias_v;
+    for (size_t plane = 0; plane < out_planes; ++plane) {
+      const size_t co = plane % c_out;
+      const float bias_v = bias ? bias->values[co] : 0.0f;
+      const size_t ni = plane / c_out;
+      float *out_row = &output->values[plane * out_spatial];
+      const float *y_base = &y_buf[ni * out_spatial * c_out];
+      for (size_t r = 0; r < out_spatial; ++r) {
+        out_row[r] = y_base[r * c_out + co] + bias_v;
+      }
     }
   }
 
