@@ -1,7 +1,7 @@
 # MMatrix
 
 MMatrix is a C library for dense and sparse matrix, vector, and tensor operations, built with Bazel.
-The next release candidate is **0.4.2**; see [CHANGELOG.md](CHANGELOG.md) for changes and migration notes.
+The next release candidate is **0.4.3**; see [CHANGELOG.md](CHANGELOG.md) for changes and migration notes.
 
 ## What is included
 

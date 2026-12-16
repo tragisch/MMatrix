@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.3 (2026-12-16)
+
+Changes since `0.4.2`.
+
+### Fixed
+
+- `st_matmul_batched` reports a failed batch GEMM on its OpenMP path instead of returning success.
+- `sm_apply_gelu_erf`: NaN input no longer reaches an undefined float-to-int conversion in the exp polynomial; the NaN check works on the bits, so it survives `-ffinite-math-only`.
+- `sm_sum_rows_into` reads the input shape before resizing the output, so `out` may be the input matrix itself.
+
+### Tests
+
+- ReLU keeps NaN on every backend (`sm_apply_relu`, `st_apply_relu`; Accelerate and the C loop), `sm_apply_gelu_erf` keeps NaN and infinities.
+- Fix a leaked tensor and a no-op assertion in `test_st_matmul_batched_rejects_bad_input`.
+
 ## 0.4.2 (2026-12-16)
 
 Changes since `0.4.1`.
