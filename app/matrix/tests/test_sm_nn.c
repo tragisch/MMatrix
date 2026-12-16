@@ -517,3 +517,130 @@ void test_sm_row_kernels_and_losses_match_scalar_references_sizes(void) {
   TEST_ASSERT_EQUAL_FLOAT(-1.0f, sm_loss_mse(&empty, &empty));
   TEST_ASSERT_EQUAL_FLOAT(-1.0f, sm_loss_cross_entropy(&empty, &empty));
 }
+void test_sm_softmax_backward_matches_jacobian_reference(void) {
+  const size_t rows = 3;
+  const size_t cols = 5;
+  FloatMatrix *softmax = sm_create(rows, cols);
+  FloatMatrix *grad = sm_create(rows, cols);
+  TEST_ASSERT_NOT_NULL(softmax);
+  TEST_ASSERT_NOT_NULL(grad);
+  for (size_t i = 0; i < rows * cols; ++i) {
+    softmax->values[i] = sinf((float)i * 0.7f) * 3.0f;
+    grad->values[i] = cosf((float)i * 0.3f);
+  }
+  TEST_ASSERT_TRUE(sm_apply_softmax(softmax));
+  FloatMatrix *original = sm_clone(grad);
+  TEST_ASSERT_NOT_NULL(original);
+
+  TEST_ASSERT_TRUE(sm_softmax_backward(softmax, grad));
+  /* dx_j = sum_i g_i * s_i * (delta_ij - s_j) */
+  for (size_t r = 0; r < rows; ++r) {
+    const float *s = softmax->values + r * cols;
+    const float *g = original->values + r * cols;
+    for (size_t j = 0; j < cols; ++j) {
+      double expected = 0.0;
+      for (size_t i = 0; i < cols; ++i) {
+        expected += (double)g[i] * (double)s[i] *
+                    ((i == j ? 1.0 : 0.0) - (double)s[j]);
+      }
+      TEST_ASSERT_TRUE(near_value(grad->values[r * cols + j], (float)expected));
+    }
+  }
+
+  FloatMatrix *wrong = sm_create(rows, cols + 1);
+  TEST_ASSERT_NOT_NULL(wrong);
+  TEST_ASSERT_FALSE(sm_softmax_backward(softmax, wrong));
+  TEST_ASSERT_FALSE(sm_softmax_backward(NULL, grad));
+  sm_destroy(wrong);
+  sm_destroy(original);
+  sm_destroy(grad);
+  sm_destroy(softmax);
+}
+
+void test_sm_softmax_backward_is_thread_count_independent(void) {
+  FloatMatrix *softmax = sm_create(512, 64);
+  FloatMatrix *one_thread = sm_create(512, 64);
+  FloatMatrix *many_threads = sm_create(512, 64);
+  TEST_ASSERT_NOT_NULL(softmax);
+  TEST_ASSERT_NOT_NULL(one_thread);
+  TEST_ASSERT_NOT_NULL(many_threads);
+  const size_t count = softmax->rows * softmax->cols;
+  for (size_t i = 0; i < count; ++i) {
+    softmax->values[i] = sinf((float)i * 0.013f) * 4.0f;
+    one_thread->values[i] = cosf((float)i * 0.007f);
+  }
+  TEST_ASSERT_TRUE(sm_apply_softmax(softmax));
+  memcpy(many_threads->values, one_thread->values, count * sizeof(float));
+
+  const int previous_threads = omp_get_max_threads();
+  omp_set_dynamic(0);
+  omp_set_num_threads(1);
+  TEST_ASSERT_TRUE(sm_softmax_backward(softmax, one_thread));
+  omp_set_num_threads(8);
+  TEST_ASSERT_TRUE(sm_softmax_backward(softmax, many_threads));
+  omp_set_num_threads(previous_threads);
+  TEST_ASSERT_EQUAL(0, memcmp(one_thread->values, many_threads->values,
+                              count * sizeof(float)));
+  sm_destroy(many_threads);
+  sm_destroy(one_thread);
+  sm_destroy(softmax);
+}
+
+void test_sm_sum_rows_into_matches_sum_rows_without_allocating(void) {
+  FloatMatrix *mat = sm_create(37, 11);
+  TEST_ASSERT_NOT_NULL(mat);
+  for (size_t i = 0; i < mat->rows * mat->cols; ++i) {
+    mat->values[i] = (float)((i * 17u) % 23u) * 0.1f - 1.0f;
+  }
+  FloatMatrix *expected = sm_sum_rows(mat);
+  TEST_ASSERT_NOT_NULL(expected);
+
+  /* A scratch buffer that is larger than needed, as the training loop has. */
+  float storage[32];
+  FloatMatrix out = {.rows = 7, .cols = 3, .capacity = 32, .values = storage};
+  TEST_ASSERT_TRUE(sm_sum_rows_into(mat, &out));
+  TEST_ASSERT_EQUAL_size_t(1, out.rows);
+  TEST_ASSERT_EQUAL_size_t(mat->cols, out.cols);
+  TEST_ASSERT_EQUAL(0, memcmp(expected->values, storage,
+                              mat->cols * sizeof(float)));
+
+  FloatMatrix small = {.rows = 1, .cols = 4, .capacity = 4, .values = storage};
+  TEST_ASSERT_FALSE(sm_sum_rows_into(mat, &small));
+  TEST_ASSERT_FALSE(sm_sum_rows_into(NULL, &out));
+  TEST_ASSERT_FALSE(sm_sum_rows_into(mat, NULL));
+  sm_destroy(expected);
+  sm_destroy(mat);
+}
+
+void test_sm_gelu_erf_is_thread_count_independent_and_accurate_far_out(void) {
+  FloatMatrix *input = sm_create(1, 100000);
+  FloatMatrix *one_thread = sm_create(1, 100000);
+  FloatMatrix *many_threads = sm_create(1, 100000);
+  TEST_ASSERT_NOT_NULL(input);
+  TEST_ASSERT_NOT_NULL(one_thread);
+  TEST_ASSERT_NOT_NULL(many_threads);
+  for (size_t i = 0; i < input->cols; ++i) {
+    /* [-12, 12]: covers the saturated tails of erf. */
+    input->values[i] = ((float)i / (float)input->cols - 0.5f) * 24.0f;
+  }
+  memcpy(one_thread->values, input->values, input->cols * sizeof(float));
+  memcpy(many_threads->values, input->values, input->cols * sizeof(float));
+  const int previous_threads = omp_get_max_threads();
+  omp_set_dynamic(0);
+  omp_set_num_threads(1);
+  TEST_ASSERT_TRUE(sm_apply_gelu_erf(one_thread));
+  omp_set_num_threads(8);
+  TEST_ASSERT_TRUE(sm_apply_gelu_erf(many_threads));
+  omp_set_num_threads(previous_threads);
+  TEST_ASSERT_EQUAL(0, memcmp(one_thread->values, many_threads->values,
+                              input->cols * sizeof(float)));
+  for (size_t i = 0; i < input->cols; ++i) {
+    const float x = input->values[i];
+    TEST_ASSERT_TRUE(
+        fabsf(one_thread->values[i] - reference_gelu_erf(x)) <=
+        1.0e-6f + 1.0e-5f * fabsf(x));
+  }
+  sm_destroy(many_threads);
+  sm_destroy(one_thread);
+  sm_destroy(input);
+}

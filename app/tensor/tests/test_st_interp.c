@@ -974,6 +974,9 @@ void test_st_matmul_batched_matches_reference(void) {
       {.ndim_a = 4, .a = {2, 4, 128, 64}, .ndim_b = 4, .b = {2, 4, 64, 128}},
       {.ndim_a = 4, .a = {1, 4, 16, 64}, .ndim_b = 4, .b = {1, 4, 64, 16}},
       {.ndim_a = 2, .a = {97, 3}, .ndim_b = 2, .b = {3, 101}},
+      /* Ranks above 4: nm_lib's interpreter allows up to six axes. */
+      {.ndim_a = 5, .a = {2, 1, 3, 4, 5}, .ndim_b = 5, .b = {1, 2, 3, 5, 6}},
+      {.ndim_a = 6, .a = {2, 2, 1, 2, 3, 4}, .ndim_b = 3, .b = {2, 4, 5}},
   };
   for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c) {
     FloatTensor *a = make_tensor(cases[c].ndim_a, cases[c].a);

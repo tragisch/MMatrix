@@ -442,6 +442,17 @@ bool sm_add_rowwise(FloatMatrix *mat, const FloatMatrix *row);
  */
 FloatMatrix *sm_sum_rows(const FloatMatrix *mat);
 /**
+ * @brief Sum matrix rows into a prepared `1 x cols` output, without allocating.
+ * @param mat Input matrix.
+ * @param out Output; its capacity must hold `mat->cols` values. On success it
+ *        is reshaped to `1 x mat->cols`.
+ * @details Same fixed row order as @ref sm_sum_rows, so both give identical
+ *          results regardless of the OpenMP thread count. Used for bias
+ *          gradients in training loops that reuse a scratch buffer.
+ * @return true on success, false on null/empty input or too small @p out.
+ */
+bool sm_sum_rows_into(const FloatMatrix *mat, FloatMatrix *out);
+/**
  * @brief Return the first maximal column index for every row as float values.
  * @return New `rows x 1` matrix, or NULL on invalid input/allocation failure.
  */
@@ -452,6 +463,17 @@ FloatMatrix *sm_argmax_rows(const FloatMatrix *mat);
  */
 bool sm_softmax_ce_grad(const FloatMatrix *predicted,
                         const FloatMatrix *target, FloatMatrix *grad);
+/**
+ * @brief In-place backward pass of a row-wise softmax.
+ * @param softmax Softmax output `S`, shape `rows x cols`.
+ * @param grad Upstream gradient `G`, same shape; overwritten with
+ *        `S * (G - rowsum(G * S))` per row (the Jacobian-vector product).
+ * @details The row dot product is accumulated in double, as nm_lib's
+ *          reference does; rows are independent, so the result does not
+ *          depend on the OpenMP thread count.
+ * @return true on success, false on null input or shape mismatch.
+ */
+bool sm_softmax_backward(const FloatMatrix *softmax, FloatMatrix *grad);
 /**
  * @brief Mean squared error, matching nm_lib reduction semantics.
  * @return Loss value, or -1.0f for invalid/empty inputs.

@@ -131,6 +131,47 @@ bool sm_kernel_apply_gelu_tanh(float *values, size_t length) {
   return true;
 }
 
+/* e^x in f32 without branches on the data, so loops over it vectorize
+ * (Cephes expf polynomial, within about 2 ulp). Ported from nm_lib's GraphIR
+ * interpreter, which matched GraphIR's reference exp_f32. NaN stays NaN. */
+static inline float sm_kernel_exp(float x) {
+  const float clamped = x > 88.0f ? 88.0f : x < -88.0f ? -88.0f : x;
+  const float n = roundf(clamped * 1.44269504f);
+  const float r = clamped - n * 0.693359375f - n * -2.12194440e-4f;
+  float series = 1.9875691e-4f;
+  series = series * r + 1.3981999e-3f;
+  series = series * r + 8.3334520e-3f;
+  series = series * r + 4.1665796e-2f;
+  series = series * r + 0.16666665f;
+  series = series * r + 0.5f;
+  union {
+    uint32_t bits;
+    float value;
+  } scale = {.bits = (uint32_t)((int32_t)n + 127) << 23};
+  const float y = (series * r * r + r + 1.0f) * scale.value;
+  return x < -87.3f ? 0.0f : y;
+}
+
+/* erf with an absolute error below 3e-7 (Numerical Recipes erfc
+ * polynomial). Unlike libm's erff it vectorizes, which makes erf-GELU about
+ * as fast as the tanh form. */
+static inline float sm_kernel_erf(float x) {
+  const float z = fabsf(x);
+  const float t = 1.0f / (1.0f + 0.5f * z);
+  float p = 0.17087277f;
+  p = p * t - 0.82215223f;
+  p = p * t + 1.48851587f;
+  p = p * t - 1.13520398f;
+  p = p * t + 0.27886807f;
+  p = p * t - 0.18628806f;
+  p = p * t + 0.09678418f;
+  p = p * t + 0.37409196f;
+  p = p * t + 1.00002368f;
+  p = p * t - 1.26551223f;
+  const float e = 1.0f - t * sm_kernel_exp(p - z * z);
+  return copysignf(e, x);
+}
+
 bool sm_kernel_apply_gelu_erf(float *values, size_t length) {
   if (!sm_kernel_valid_buffer(values, length)) {
     return false;
@@ -139,7 +180,7 @@ bool sm_kernel_apply_gelu_erf(float *values, size_t length) {
 #pragma omp parallel for simd schedule(static) if (length > 10000)
   for (size_t i = 0; i < length; ++i) {
     const float x = values[i];
-    values[i] = 0.5f * x * (1.0f + erff(x * 0.7071067812f));
+    values[i] = 0.5f * x * (1.0f + sm_kernel_erf(x * 0.7071067812f));
   }
   return true;
 }

@@ -868,6 +868,47 @@ FloatMatrix *sm_sum_rows(const FloatMatrix *mat) {
   return sum;
 }
 
+bool sm_sum_rows_into(const FloatMatrix *mat, FloatMatrix *out) {
+  if (!sm_kernel_matrix_valid(mat) || !out || !out->values ||
+      out->capacity < mat->cols) {
+    return false;
+  }
+
+  out->rows = 1;
+  out->cols = mat->cols;
+#pragma omp parallel for schedule(static) if (mat->rows * mat->cols > 10000)
+  for (size_t col = 0; col < mat->cols; ++col) {
+    float value = 0.0f;
+    for (size_t row = 0; row < mat->rows; ++row) {
+      value += mat->values[row * mat->cols + col];
+    }
+    out->values[col] = value;
+  }
+  return true;
+}
+
+bool sm_softmax_backward(const FloatMatrix *softmax, FloatMatrix *grad) {
+  if (!sm_kernel_matrices_compatible(softmax, grad)) {
+    return false;
+  }
+
+  const size_t cols = grad->cols;
+#pragma omp parallel for schedule(static) if (grad->rows * cols > 10000)
+  for (size_t row = 0; row < grad->rows; ++row) {
+    const float *s = softmax->values + row * cols;
+    float *g = grad->values + row * cols;
+    double dot = 0.0;
+    for (size_t col = 0; col < cols; ++col) {
+      dot += (double)g[col] * (double)s[col];
+    }
+    const float shift = (float)dot;
+    for (size_t col = 0; col < cols; ++col) {
+      g[col] = s[col] * (g[col] - shift);
+    }
+  }
+  return true;
+}
+
 FloatMatrix *sm_argmax_rows(const FloatMatrix *mat) {
   if (!sm_kernel_matrix_valid(mat)) {
     return NULL;

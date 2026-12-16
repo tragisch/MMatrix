@@ -135,9 +135,9 @@ bool st_reduce_max_into(const FloatTensor *x, uint32_t axes_mask,
 
 /**
  * @brief Batched matrix product with broadcast over the leading axes.
- * @param a Left tensor, rank 2 to 4, contiguous, f32 or bf16; the last two
+ * @param a Left tensor, rank 2 to ST_MAX_DIMS, contiguous, f32 or bf16; the last two
  *        axes are `[M, K]`.
- * @param b Right tensor, rank 2 to 4, contiguous, f32 or bf16; the last two
+ * @param b Right tensor, rank 2 to ST_MAX_DIMS, contiguous, f32 or bf16; the last two
  *        axes are `[K, N]`.
  * @param c Output tensor with the broadcast batch shape plus `[M, N]`,
  *        contiguous, f32 or bf16. Must not alias @p a or @p b (the GEMM
