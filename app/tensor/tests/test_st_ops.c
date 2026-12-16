@@ -227,6 +227,26 @@ void test_st_apply_relu_should_clamp_negatives(void) {
   st_destroy(t);
 }
 
+/* NaN stays NaN on every backend, as with sm_apply_relu. */
+void test_st_apply_relu_should_keep_nan(void) {
+  const size_t lengths[] = {4, 20003};
+  for (size_t l = 0; l < sizeof(lengths) / sizeof(lengths[0]); ++l) {
+    size_t shape[1] = {lengths[l]};
+    FloatTensor *t = st_create(1, shape);
+    TEST_ASSERT_NOT_NULL(t);
+    for (size_t i = 0; i < t->numel; ++i)
+      t->values[i] = (i % 2 == 0) ? NAN : -2.0f;
+    TEST_ASSERT_TRUE(st_apply_relu(t));
+    for (size_t i = 0; i < t->numel; ++i) {
+      if (i % 2 == 0)
+        TEST_ASSERT_TRUE(isnan(t->values[i]));
+      else
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, t->values[i]);
+    }
+    st_destroy(t);
+  }
+}
+
 void test_st_apply_relu_backward_should_zero_where_inactive(void) {
   size_t shape[1] = {5};
   FloatTensor *activation = st_create(1, shape);

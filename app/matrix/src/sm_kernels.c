@@ -136,7 +136,13 @@ bool sm_kernel_apply_gelu_tanh(float *values, size_t length) {
  * interpreter, which matched GraphIR's reference exp_f32. NaN stays NaN. */
 static inline float sm_kernel_exp(float x) {
   const float clamped = x > 88.0f ? 88.0f : x < -88.0f ? -88.0f : x;
-  const float n = roundf(clamped * 1.44269504f);
+  /* NaN compares false above and would reach the int cast below (undefined
+   * behaviour); 0 keeps the cast defined, and y stays NaN through r. The
+   * test is on the bits: under -ffinite-math-only a `x != x` may fold away. */
+  uint32_t bits;
+  memcpy(&bits, &clamped, sizeof(bits));
+  const float rounded = roundf(clamped * 1.44269504f);
+  const float n = (bits & 0x7fffffffu) > 0x7f800000u ? 0.0f : rounded;
   const float r = clamped - n * 0.693359375f - n * -2.12194440e-4f;
   float series = 1.9875691e-4f;
   series = series * r + 1.3981999e-3f;

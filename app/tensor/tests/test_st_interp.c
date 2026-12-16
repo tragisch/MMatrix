@@ -1007,7 +1007,6 @@ void test_st_matmul_batched_rejects_bad_input(void) {
   for (size_t i = 0; i < wrong_c->numel; ++i) {
     wrong_c->values[i] = 42.0f;
   }
-  TEST_ASSERT_FALSE(st_matmul_batched(a, bad_k, c) == false && false);
   TEST_ASSERT_FALSE(st_matmul_batched(a, bad_k, wrong_c));
   for (size_t i = 0; i < wrong_c->numel; ++i) {
     TEST_ASSERT_EQUAL_FLOAT(42.0f, wrong_c->values[i]);
@@ -1025,6 +1024,7 @@ void test_st_matmul_batched_rejects_bad_input(void) {
 
   st_destroy(wrong_c);
   st_destroy(c);
+  st_destroy(rank1);
   st_destroy(bad_k);
   st_destroy(a);
   (void)b_shape;

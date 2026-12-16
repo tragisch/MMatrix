@@ -644,3 +644,58 @@ void test_sm_gelu_erf_is_thread_count_independent_and_accurate_far_out(void) {
   sm_destroy(one_thread);
   sm_destroy(input);
 }
+
+static bool is_nan_bits(float value) {
+  uint32_t bits = 0;
+  memcpy(&bits, &value, sizeof(bits));
+  return (bits & 0x7f800000u) == 0x7f800000u && (bits & 0x007fffffu) != 0;
+}
+
+/* ReLU keeps NaN on every backend (vDSP_vthr on Apple, the C loop elsewhere),
+ * like ReduceMax, so a NaN in a network is not hidden as 0. */
+void test_sm_relu_keeps_nan_and_clamps_negatives_on_every_path(void) {
+  const size_t lengths[] = {4, 100003}; /* serial and OpenMP-sized */
+  for (size_t l = 0; l < sizeof(lengths) / sizeof(lengths[0]); ++l) {
+    FloatMatrix *mat = sm_create(1, lengths[l]);
+    TEST_ASSERT_NOT_NULL(mat);
+    for (size_t i = 0; i < mat->cols; ++i) {
+      mat->values[i] = (i % 4 == 0) ? NAN : (i % 4 == 1) ? -1.5f
+                       : (i % 4 == 2) ? INFINITY : 2.0f;
+    }
+    TEST_ASSERT_TRUE(sm_apply_relu(mat));
+    for (size_t i = 0; i < mat->cols; ++i) {
+      const float v = mat->values[i];
+      switch (i % 4) {
+        case 0: TEST_ASSERT_TRUE(is_nan_bits(v)); break;
+        case 1: TEST_ASSERT_EQUAL_FLOAT(0.0f, v); break;
+        case 2: TEST_ASSERT_TRUE(v > 3.0e38f); break;
+        default: TEST_ASSERT_EQUAL_FLOAT(2.0f, v); break;
+      }
+    }
+    sm_destroy(mat);
+  }
+}
+
+void test_sm_kernel_exp_path_keeps_nan_and_infinities_in_gelu_erf(void) {
+  FloatMatrix *mat = sm_create_with_values(
+      1, 4, (float[]){NAN, INFINITY, -INFINITY, 0.0f});
+  TEST_ASSERT_NOT_NULL(mat);
+  TEST_ASSERT_TRUE(sm_apply_gelu_erf(mat));
+  TEST_ASSERT_TRUE(is_nan_bits(mat->values[0]));
+  TEST_ASSERT_TRUE(mat->values[1] > 3.0e38f);
+  TEST_ASSERT_TRUE(is_nan_bits(mat->values[2]) || mat->values[2] == 0.0f);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, mat->values[3]);
+  sm_destroy(mat);
+}
+
+void test_sm_sum_rows_into_may_alias_its_input(void) {
+  FloatMatrix *mat = sm_create_with_values(
+      3, 2, (float[]){1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  TEST_ASSERT_NOT_NULL(mat);
+  TEST_ASSERT_TRUE(sm_sum_rows_into(mat, mat));
+  TEST_ASSERT_EQUAL_size_t(1, mat->rows);
+  TEST_ASSERT_EQUAL_size_t(2, mat->cols);
+  TEST_ASSERT_EQUAL_FLOAT(9.0f, mat->values[0]);
+  TEST_ASSERT_EQUAL_FLOAT(12.0f, mat->values[1]);
+  sm_destroy(mat);
+}

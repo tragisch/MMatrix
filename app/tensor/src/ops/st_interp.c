@@ -1214,6 +1214,8 @@ static bool st_matmul_batched_f32(const float *a, size_t a_ndim,
       batches >= ST_MATMUL_OMP_MIN_BATCHES && gemm_work <= ST_MATMUL_OMP_MAX_GEMM &&
       omp_get_max_threads() > 1;
   if (use_omp) {
+    /* A failed batch cannot leave the parallel loop; it is reported after. */
+    int failed = 0;
 #pragma omp parallel for schedule(static)
     for (size_t index = 0; index < batches; ++index) {
       size_t rest = index;
@@ -1229,10 +1231,13 @@ static bool st_matmul_batched_f32(const float *a, size_t a_ndim,
         scale_a *= da[i];
         scale_b *= db[i];
       }
-      st_matmul_gemm(a + offset_a * m * k, b + offset_b * k * n,
-                     c + index * m * n, m, k, n);
+      if (!st_matmul_gemm(a + offset_a * m * k, b + offset_b * k * n,
+                          c + index * m * n, m, k, n)) {
+#pragma omp atomic write
+        failed = 1;
+      }
     }
-    return true;
+    return !failed;
   }
   for (size_t index = 0; index < batches; ++index) {
     size_t rest = index;

@@ -874,15 +874,21 @@ bool sm_sum_rows_into(const FloatMatrix *mat, FloatMatrix *out) {
     return false;
   }
 
+  /* Read the shape first: @p out may be @p mat itself. Each column is written
+   * only after all its rows were read, so the sums stay correct in place. */
+  const size_t rows = mat->rows;
+  const size_t cols = mat->cols;
+  const float *in = mat->values;
+  float *sums = out->values;
   out->rows = 1;
-  out->cols = mat->cols;
-#pragma omp parallel for schedule(static) if (mat->rows * mat->cols > 10000)
-  for (size_t col = 0; col < mat->cols; ++col) {
+  out->cols = cols;
+#pragma omp parallel for schedule(static) if (rows * cols > 10000)
+  for (size_t col = 0; col < cols; ++col) {
     float value = 0.0f;
-    for (size_t row = 0; row < mat->rows; ++row) {
-      value += mat->values[row * mat->cols + col];
+    for (size_t row = 0; row < rows; ++row) {
+      value += in[row * cols + col];
     }
-    out->values[col] = value;
+    sums[col] = value;
   }
   return true;
 }

@@ -445,7 +445,7 @@ FloatMatrix *sm_sum_rows(const FloatMatrix *mat);
  * @brief Sum matrix rows into a prepared `1 x cols` output, without allocating.
  * @param mat Input matrix.
  * @param out Output; its capacity must hold `mat->cols` values. On success it
- *        is reshaped to `1 x mat->cols`.
+ *        is reshaped to `1 x mat->cols`. May be @p mat itself.
  * @details Same fixed row order as @ref sm_sum_rows, so both give identical
  *          results regardless of the OpenMP thread count. Used for bias
  *          gradients in training loops that reuse a scratch buffer.
