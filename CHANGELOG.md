@@ -1,6 +1,26 @@
 # Changelog
 
-## 0.4.1 (unreleased)
+## 0.4.2 (2026-12-16)
+
+Changes since `0.4.1`.
+
+### Added
+
+- `sm_softmax_backward`: in-place row-wise softmax backward pass (Jacobian-vector product, row dot product in double).
+- `sm_sum_rows_into`: column sums into a caller-provided `1 x cols` buffer, for bias gradients without allocation.
+
+### Changed
+
+- Convolution GEMM path: 3x3 stride-1 pad-1 patches inside the image are copied row by row in im2col, and large outputs (at least 8192 positions and 128 channels) are written back in spatial tiles.
+- `sm_apply_gelu_erf` uses a vectorizable erf polynomial (absolute error below 3e-7) instead of libm's `erff`; results stay independent of the OpenMP thread count.
+
+### Fixed
+
+- Sparse random generation selects the requested number of distinct positions, keeps seed zero deterministic, and returns nonzero values.
+- Align convolution workspace buffers and cover workspace growth against the reference backend.
+- `st_matmul_batched` documentation: operands may have any rank from 2 up to `ST_MAX_DIMS`, not only up to 4.
+
+## 0.4.1
 
 Changes since `0.4.0`.
 
